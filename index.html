@@ -88,6 +88,15 @@ dialog.reader::backdrop { background: rgba(40,14,4,.6); }
 .hl { font-weight: 700; }
 .hl--b { color: var(--b); } .hl--r { color: var(--r); } .hl--g { color: var(--g); } .hl--o { color: var(--o); } .hl--s { color: var(--s); }
 
+.lang { position: absolute; top: 12px; right: 12px; z-index: 2; display: flex; background: rgba(255,255,255,.12); border-radius: 999px; padding: 3px; }
+.lang button { border: 0; background: none; color: #FBEBDD; font-weight: 700; font-size: .85rem; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.lang button[aria-pressed="true"] { background: #FBEBDD; color: var(--rust); }
+.pages { display: grid; gap: 14px; padding: 14px 10px 30px; }
+.page { position: relative; background: var(--cream); border-radius: 6px; box-shadow: 0 8px 22px -14px rgba(80,30,10,.55); aspect-ratio: 595.5/842.25; overflow: hidden; }
+.page img { width: 100%; height: 100%; object-fit: contain; }
+.page__n { position: absolute; right: 10px; bottom: 8px; font-size: .75rem; font-weight: 700; color: var(--muted); background: rgba(255,255,255,.7); padding: 2px 8px; border-radius: 999px; }
+.page--loading::after { content: attr(data-msg); position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-weight: 700; }
+.zoomhint { text-align: center; color: var(--muted); font-size: .82rem; margin: 10px 0 0; }
 .state { text-align: center; color: var(--muted); padding: 40px 0; }
 footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 16px 32px; }
 
@@ -100,107 +109,138 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 <body>
 <canvas class="snow" aria-hidden="true"></canvas>
 <header class="hero">
+  <div class="lang" role="group" aria-label="Langue / Language">
+    <button data-lang="fr" aria-pressed="false">FR</button><button data-lang="en" aria-pressed="false">EN</button>
+  </div>
   <p class="hero__stars">✦ · ✦</p>
-  <h1>Calendrier de l'Avent</h1>
-  <p id="subtitle">Une méditation par jour, du 30 novembre à Noël.</p>
+  <h1 id="h-title">Calendrier de l'Avent</h1>
+  <p id="subtitle"></p>
   <span class="countdown" id="countdown" hidden></span>
 </header>
 <main>
-  <div id="app"><p class="state">Chargement du calendrier…</p></div>
+  <div id="app"><p class="state">…</p></div>
 </main>
-<footer>Une nouvelle case s'ouvre chaque matin. Revenez demain !</footer>
+<footer id="foot"></footer>
 
-<dialog class="reader" id="reader" aria-labelledby="reader-title">
+<dialog class="reader" id="reader" aria-labelledby="reader-date">
   <div class="reader__bar">
-    <button class="iconbtn" id="prev" aria-label="Jour précédent">←</button>
+    <button class="iconbtn" id="prev">←</button>
     <p class="reader__date" id="reader-date"></p>
-    <button class="iconbtn" id="next" aria-label="Jour suivant">→</button>
-    <button class="iconbtn" id="close" aria-label="Fermer">✕</button>
+    <button class="iconbtn" id="next">→</button>
+    <button class="iconbtn" id="close">✕</button>
   </div>
-  <div class="reader__scroll" id="reader-scroll">
-    <article class="reader__body">
-      <h2 class="reader__title" id="reader-title"></h2>
-      <div class="meditation" id="reader-text"></div>
-    </article>
-  </div>
+  <div class="reader__scroll" id="reader-scroll"><div class="pages" id="pages"></div></div>
 </dialog>
 
 <script>
-// Données : Supabase (projet du site « Cadeaux de Noël »). Le serveur ne renvoie le texte
-// que des cases déjà ouvertes (heure de Paris) : impossible de lire une case en avance.
+// Calendrier de l'Avent — les vraies pages du livret « Ruth », en français ou en anglais.
+// Les pages sont publiées chiffrées (assets/avent/<année>/<langue>/<jour>-<n>.bin) ; la clé d'un jour
+// n'est donnée par le serveur (Supabase, fonction advent_cards) qu'à partir de ce jour-là, heure de Paris.
 const SUPABASE_URL = "https://ekcpvezajijhrpgwgqwh.supabase.co";
 const SUPABASE_KEY = "sb_publishable_PKSl-Jbjvz-Rd2OhF1GTNQ_dZbUlCkC";
-const FAMILY = "ab75c2ee-abae-4dfe-b8ba-a8d5e0a8581a";
+
+const T = {
+  fr: { title: "Calendrier de l'Avent", sub: "Ruth · Une méditation par jour, du 30 novembre à Noël.", foot: "Une nouvelle case s'ouvre chaque matin. Revenez demain !",
+    loading: "Chargement du calendrier…", today: "Aujourd'hui", last: "Dernière case", read: "Lire la méditation", all: "Toutes les cases",
+    soon: "Bientôt", firstOn: (d) => `La première case s'ouvre le ${d}`, comeBack: "Revenez ce jour-là !", notReady: "Le calendrier n'est pas encore prêt.",
+    error: "Le calendrier n'a pas pu être chargé. Vérifiez votre connexion puis rechargez la page.", xmas: (n) => n === 1 ? "Noël, c'est demain !" : `Plus que ${n} jours avant Noël`,
+    openDay: (d) => `Ouvrir la case du ${d}`, locked: (d) => `Case du ${d}, pas encore ouverte`, prev: "Jour précédent", next: "Jour suivant", close: "Fermer",
+    pageLoading: "Chargement de la page…", pageError: "Page introuvable", zoom: "Astuce : écartez deux doigts pour agrandir.", page: (n, t) => `${n} / ${t}`, locale: "fr-FR" },
+  en: { title: "Advent Calendar", sub: "Ruth · One meditation a day, from November 30 to Christmas.", foot: "A new door opens every morning. Come back tomorrow!",
+    loading: "Loading the calendar…", today: "Today", last: "Last door", read: "Read the meditation", all: "All the doors",
+    soon: "Coming soon", firstOn: (d) => `The first door opens on ${d}`, comeBack: "Come back that day!", notReady: "The calendar isn't ready yet.",
+    error: "The calendar couldn't be loaded. Check your connection and reload the page.", xmas: (n) => n === 1 ? "Christmas is tomorrow!" : `${n} days until Christmas`,
+    openDay: (d) => `Open the door for ${d}`, locked: (d) => `Door for ${d}, not open yet`, prev: "Previous day", next: "Next day", close: "Close",
+    pageLoading: "Loading the page…", pageError: "Page not found", zoom: "Tip: pinch to zoom in.", page: (n, t) => `${n} / ${t}`, locale: "en-GB" },
+};
+let lang = (() => {
+  const q = new URLSearchParams(location.search).get("lang");
+  if (q === "fr" || q === "en") return q;
+  try { const s = localStorage.getItem("avent-lang"); if (s === "fr" || s === "en") return s; } catch {}
+  return (navigator.language || "fr").toLowerCase().startsWith("fr") ? "fr" : "en";
+})();
+const t = () => T[lang];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const parisToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 const asDate = (d) => new Date(d + "T12:00:00");
-const frDate = (d, o = { weekday: "long", day: "numeric", month: "long" }) => asDate(d).toLocaleDateString("fr-FR", o);
-
-// Texte balisé : paragraphes séparés par une ligne vide, « ^ » = centré, **gras**, _italique_, {b|…} couleurs.
-function richText(text) {
-  return (text || "").split(/\n\s*\n/).filter((p) => p.trim()).map((p) => {
-    let center = false;
-    if (p.startsWith("^")) { center = true; p = p.slice(1); }
-    const h = esc(p.trim())
-      .replace(/\{([brgos])\|([\s\S]+?)\}/g, '<span class="hl hl--$1">$2</span>')
-      .replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(«>])_([\s\S]+?)_(?=$|[\s.,;:!?)»<])/g, "$1<em>$2</em>")
-      .replace(/\n/g, "<br>");
-    return `<p${center ? ' class="is-center"' : ""}>${h}</p>`;
-  }).join("");
-}
+const fmt = (d, o = { weekday: "long", day: "numeric", month: "long" }) => asDate(d).toLocaleDateString(t().locale, o);
 
 let days = [], current = -1;
+const pageCache = {};   // "lang/jour/n" -> URL de l'image déchiffrée
+
+async function pageUrl(d, n) {
+  const id = `${lang}/${d.day}/${n}`;
+  if (pageCache[id]) return pageCache[id];
+  const raw = new Uint8Array(await (await fetch(`assets/avent/${d.day.slice(0, 4)}/${lang}/${d.day}-${n}.bin`)).arrayBuffer());
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(atob(d.key), (c) => c.charCodeAt(0)), "AES-GCM", false, ["decrypt"]);
+  const img = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, key, raw.slice(12));
+  return (pageCache[id] = URL.createObjectURL(new Blob([img], { type: "image/webp" })));
+}
 
 function cover(d) { return d.cover ? `<img src="${esc(d.cover)}" alt="" loading="lazy">` : `<span class="door__ph">${+d.day.slice(8)}</span>`; }
+
+function texts() {
+  document.documentElement.lang = lang;
+  document.title = t().title;
+  $("#h-title").textContent = t().title;
+  $("#subtitle").textContent = t().sub;
+  $("#foot").textContent = t().foot;
+  $("#prev").setAttribute("aria-label", t().prev); $("#next").setAttribute("aria-label", t().next); $("#close").setAttribute("aria-label", t().close);
+  document.querySelectorAll(".lang button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.lang === lang));
+  const today = parisToday(), left = Math.round((asDate(`${today.slice(0, 4)}-12-25`) - asDate(today)) / 864e5);
+  if (left > 0 && left < 40) { $("#countdown").hidden = false; $("#countdown").textContent = t().xmas(left); }
+}
 
 function render() {
   const today = parisToday();
   const open = days.filter((d) => d.open);
   const todayDay = days.find((d) => d.day === today && d.open) || (today > (days.at(-1)?.day || "") ? open.at(-1) : null);
   const first = days[0]?.day;
-  const xmas = `${today.slice(0, 4)}-12-25`;
-  const left = Math.round((asDate(xmas) - asDate(today)) / 864e5);
-  if (left > 0 && left < 40) { $("#countdown").hidden = false; $("#countdown").textContent = left === 1 ? "Noël, c'est demain !" : `Plus que ${left} jours avant Noël`; }
-
-  let top;
+  let top = "";
   if (todayDay) {
     const i = days.indexOf(todayDay);
     top = `<section class="today">
-      <button class="today__door" data-open="${i}" aria-label="Ouvrir la case du ${esc(frDate(todayDay.day))}">${cover(todayDay)}</button>
-      <div><p class="today__kicker">${todayDay.day === today ? "Aujourd'hui" : "Dernière case"} · ${esc(frDate(todayDay.day))}</p>
+      <button class="today__door" data-open="${i}" aria-label="${esc(t().openDay(fmt(todayDay.day)))}">${cover(todayDay)}</button>
+      <div><p class="today__kicker">${todayDay.day === today ? t().today : t().last} · ${esc(fmt(todayDay.day))}</p>
         <h2 class="today__title">${esc(todayDay.title)}</h2>
-        <button class="btn" data-open="${i}">Lire la méditation</button></div></section>`;
+        <button class="btn" data-open="${i}">${t().read}</button></div></section>`;
   } else if (first && today < first) {
-    top = `<section class="today today--wait"><p class="today__kicker">Bientôt</p>
-      <h2 class="today__title">La première case s'ouvre le ${esc(frDate(first))}</h2><p>Revenez ce jour-là !</p></section>`;
-  } else top = "";
-
-  $("#app").innerHTML = top + (days.length ? `<h2 class="section-title">Toutes les cases</h2>
+    top = `<section class="today today--wait"><p class="today__kicker">${t().soon}</p><h2 class="today__title">${esc(t().firstOn(fmt(first)))}</h2><p>${t().comeBack}</p></section>`;
+  }
+  $("#app").innerHTML = top + (days.length ? `<h2 class="section-title">${t().all}</h2>
     <ol class="grid">${days.map((d, i) => d.open
-      ? `<li class="door${d.day === today ? " door--today" : ""}"><button data-open="${i}" aria-label="Case du ${esc(frDate(d.day))} : ${esc(d.title)}">${cover(d)}</button>${d.day === today ? '<span class="door__flag">Aujourd\'hui</span>' : ""}</li>`
-      : `<li class="door door--locked" aria-label="Case du ${esc(frDate(d.day))}, pas encore ouverte">${cover(d)}<span class="door__lock">🔒 ${esc(frDate(d.day, { day: "numeric", month: "short" }))}</span></li>`).join("")}</ol>`
-    : `<p class="state">Le calendrier n'est pas encore prêt.</p>`);
+      ? `<li class="door${d.day === today ? " door--today" : ""}"><button data-open="${i}" aria-label="${esc(t().openDay(fmt(d.day)))} : ${esc(d.title)}">${cover(d)}</button>${d.day === today ? `<span class="door__flag">${t().today}</span>` : ""}</li>`
+      : `<li class="door door--locked" aria-label="${esc(t().locked(fmt(d.day)))}">${cover(d)}<span class="door__lock">🔒 ${esc(fmt(d.day, { day: "numeric", month: "short" }))}</span></li>`).join("")}</ol>`
+    : `<p class="state">${t().notReady}</p>`);
 }
 
-function show(i) {
+async function show(i) {
   const d = days[i];
   if (!d || !d.open) return;
   current = i;
-  $("#reader-date").textContent = frDate(d.day);
-  $("#reader-title").textContent = d.title;
-  $("#reader-text").innerHTML = richText(d.text);
+  const label = fmt(d.day);
+  $("#reader-date").textContent = label.charAt(0).toUpperCase() + label.slice(1);
   $("#prev").disabled = !days[i - 1]?.open;
   $("#next").disabled = !days[i + 1]?.open;
+  const box = $("#pages");
+  box.innerHTML = Array.from({ length: d.pages }, (_, k) =>
+    `<figure class="page page--loading" data-msg="${t().pageLoading}" style="margin:0"><img alt="${esc(d.title)} — ${k + 1}/${d.pages}" hidden>${d.pages > 1 ? `<span class="page__n">${t().page(k + 1, d.pages)}</span>` : ""}</figure>`).join("")
+    + `<p class="zoomhint">${t().zoom}</p>`;
   $("#reader-scroll").scrollTop = 0;
   const dlg = $("#reader");
   if (!dlg.open) dlg.showModal();
-  history.replaceState(null, "", "#" + d.day);
+  history.replaceState(null, "", `${location.pathname}${location.search}#${d.day}`);
+  [...box.querySelectorAll(".page")].forEach(async (fig, k) => {
+    try { const url = await pageUrl(d, k + 1); if (current !== i) return; const img = fig.querySelector("img"); img.src = url; img.hidden = false; fig.classList.remove("page--loading"); }
+    catch { fig.dataset.msg = t().pageError; }
+  });
+  // on prépare le jour suivant / précédent pendant la lecture
+  for (const j of [i + 1, i - 1]) if (days[j]?.open) for (let n = 1; n <= days[j].pages; n++) pageUrl(days[j], n).catch(() => {});
 }
 function hide() { $("#reader").close(); }
-$("#reader").addEventListener("close", () => { history.replaceState(null, "", location.pathname); current = -1; });
+$("#reader").addEventListener("close", () => { history.replaceState(null, "", location.pathname + location.search); current = -1; });
 $("#close").onclick = hide;
 $("#prev").onclick = () => show(current - 1);
 $("#next").onclick = () => show(current + 1);
@@ -210,33 +250,41 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft" && !$("#prev").disabled) show(current - 1);
   if (e.key === "ArrowRight" && !$("#next").disabled) show(current + 1);
 });
-let tx = null;
-$("#reader").addEventListener("touchstart", (e) => { tx = e.touches[0].clientX; }, { passive: true });
+let tx = null, ty = null;
+$("#reader").addEventListener("touchstart", (e) => { if (e.touches.length === 1) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; } else tx = null; }, { passive: true });
 $("#reader").addEventListener("touchend", (e) => {
-  if (tx === null) return;
-  const dx = e.changedTouches[0].clientX - tx; tx = null;
-  if (Math.abs(dx) > 70) { if (dx > 0 && !$("#prev").disabled) show(current - 1); if (dx < 0 && !$("#next").disabled) show(current + 1); }
+  if (tx === null || (window.visualViewport && visualViewport.scale > 1.05)) { tx = null; return; }   // pas de changement de jour pendant un zoom
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
+  if (Math.abs(dx) > 80 && Math.abs(dx) > 2 * Math.abs(dy)) { if (dx > 0 && !$("#prev").disabled) show(current - 1); if (dx < 0 && !$("#next").disabled) show(current + 1); }
 }, { passive: true });
 $("#app").addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) show(+b.dataset.open); });
+document.querySelectorAll(".lang button").forEach((b) => b.onclick = () => {
+  if (b.dataset.lang === lang) return;
+  lang = b.dataset.lang;
+  try { localStorage.setItem("avent-lang", lang); } catch {}
+  const u = new URL(location.href); u.searchParams.set("lang", lang); history.replaceState(null, "", u);
+  load();
+});
 
 async function load() {
+  texts();
+  const reopen = current >= 0 ? days[current]?.day : location.hash.slice(1);
+  if (!days.length) $("#app").innerHTML = `<p class="state">${t().loading}</p>`;
   try {
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/advent_public`, {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/advent_cards`, {
       method: "POST", headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ p_family: FAMILY }), cache: "no-store",
+      body: JSON.stringify({ p_lang: lang }), cache: "no-store",
     });
     if (!r.ok) throw new Error(r.status);
     days = await r.json();
     render();
-    const want = location.hash.slice(1);
-    const i = days.findIndex((d) => d.day === want);
+    const i = days.findIndex((d) => d.day === reopen);
     if (i >= 0) show(i);
   } catch {
-    $("#app").innerHTML = `<p class="state">Le calendrier n'a pas pu être chargé. Vérifiez votre connexion puis rechargez la page.</p>`;
+    $("#app").innerHTML = `<p class="state">${t().error}</p>`;
   }
 }
 load();
-// La case du jour s'ouvre à minuit (heure de Paris) : on recharge quand la page revient au premier plan un autre jour.
 let loadedOn = parisToday();
 document.addEventListener("visibilitychange", () => { if (!document.hidden && parisToday() !== loadedOn) { loadedOn = parisToday(); load(); } });
 
@@ -248,9 +296,9 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pa
   const size = () => { w = c.width = innerWidth; h = c.height = innerHeight;
     flakes = Array.from({ length: Math.min(70, Math.round(w / 18)) }, () => ({ x: Math.random() * w, y: Math.random() * h, r: 1 + Math.random() * 2.2, s: .3 + Math.random() * .7, d: Math.random() * 6 })); };
   size(); addEventListener("resize", size);
-  (function tick(t) {
+  (function tick(tm) {
     g.clearRect(0, 0, w, h); g.fillStyle = "rgba(238,138,60,.35)";
-    for (const f of flakes) { f.y += f.s; f.x += Math.sin(t / 1600 + f.d) * .3; if (f.y > h + 4) { f.y = -4; f.x = Math.random() * w; }
+    for (const f of flakes) { f.y += f.s; f.x += Math.sin(tm / 1600 + f.d) * .3; if (f.y > h + 4) { f.y = -4; f.x = Math.random() * w; }
       g.beginPath(); g.arc(f.x, f.y, f.r, 0, 7); g.fill(); }
     requestAnimationFrame(tick);
   })(0);
